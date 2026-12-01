@@ -7,13 +7,20 @@
 ![No internet](https://img.shields.io/badge/internet%20permission-none-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
-An Android app I built for my own shift work. My workplace publishes rotas only inside the **Fourth**
-staff app, which has no calendar feed, export or API for staff. Fourth Better reads my schedule from
-Fourth's screen by itself, works out how much real sleep and free time I get between shifts, rings its
-own alarm on working days and tells me when the rota changes.
+**A quicker way to see your work schedule.** My workplace gives us our rotas through the official
+**Fourth** staff app. It opens on a busy feed of news and posts, and its other pages can take a long
+time to load, when all I want is to see when I'm working. **Fourth Better** opens straight on my
+schedule: a month calendar and my upcoming shifts, there the moment the app opens and readable even
+offline. That's where the name comes from: Fourth, but better for the one thing I open it for.
+
+It fetches the schedule from the Fourth app by itself (Fourth has no calendar feed, export or API for
+staff), then adds what the official app doesn't: how much sleep and free time I get between shifts, its
+own work alarm, and an alert when the rota changes.
 
 ## Highlights
 
+- **Opens straight on your schedule.** No feed and no waiting for pages: the shifts are stored on the
+  phone, so the calendar and the day-by-day list show at once.
 - **Reads another app's screen safely.** An Android **AccessibilityService**, limited to the Fourth app,
   parses the "My Schedule" screen into shifts. A nightly check runs when the phone is unlocked, behind
   a full-screen cover so Fourth never pops up during the day, and opening My Schedule yourself is
