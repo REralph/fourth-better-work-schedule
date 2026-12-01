@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets adb trigger the 03:00 check and a simulated Fourth notification
+     through the same code paths, so they can be tested on the device without waiting. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver android:name=".DebugTriggerReceiver" android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.fourthbetter.debug.NIGHTLY" />
+                <action android:name="com.fourthbetter.debug.FOURTH_NOTIFICATION" />
+                <action android:name="com.fourthbetter.debug.ALARM_CHECK" />
+                <action android:name="com.fourthbetter.debug.SIMULATE_CHANGE" />
+                <action android:name="com.fourthbetter.debug.PURGE_CHANGES" />
+                <action android:name="com.fourthbetter.debug.BACKGROUND_SCAN" />
+                <action android:name="com.fourthbetter.debug.DEV_MODE" />
+                <action android:name="com.fourthbetter.debug.TEST_ALARM" />
+                <action android:name="com.fourthbetter.debug.LIST_OPTIONS" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
