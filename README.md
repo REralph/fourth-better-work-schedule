@@ -1,4 +1,4 @@
-# Fourth Better
+# Fourth Better – Work Schedule, Faster & Cleaner
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-Android-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
@@ -33,7 +33,7 @@ own work alarm, and an alert when the rota changes.
   and reboot.
 - **Change detection.** A new, moved or removed shift is noticed and reported.
 - **Shares only what is needed.** Shift start and end times are offered to my other app,
-  [Mimi](https://github.com/REralph/mimi-desktop), through a **ContentProvider** protected by a
+  [Mimi](https://github.com/REralph/mimi-self-improvement-desktop), through a **ContentProvider** protected by a
   signature permission. The job title, workplace, notifications and raw screen text are never shared.
 - **Private by design.** There is **no INTERNET permission**: nothing leaves the phone.
 - Scrolling month calendar with a day-by-day timeline, a light that follows the day you scroll to, and
