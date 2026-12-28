@@ -58,7 +58,9 @@ data class Shift(
 data class RoutineSettings(
     val targetSleep: Duration = Duration.ofHours(8),
     /** Wake-up until leaving home. This is the whole morning: there's no separate breakfast allowance. */
-    val gettingReady: Duration = Duration.ofHours(1),
+    val gettingReady: Duration = Duration.ofMinutes(90),
+    /** The least morning needed to get ready (2026-12-26): when the night is short the morning gives way down to this before any sleep does. */
+    val leastGettingReady: Duration = Duration.ofMinutes(45),
     val travelToWork: Duration = Duration.ofMinutes(35),
     val travelHome: Duration = Duration.ofMinutes(30),
     /** Be in bed by this time when the next shift would otherwise allow staying up later. */

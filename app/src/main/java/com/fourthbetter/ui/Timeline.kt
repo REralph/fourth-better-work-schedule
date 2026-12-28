@@ -30,6 +30,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fourthbetter.alarm.WorkAlarm
 import com.fourthbetter.data.ChangeEntity
 import com.fourthbetter.engine.DayPlan
 import com.fourthbetter.engine.RestPlan
@@ -37,7 +40,9 @@ import com.fourthbetter.engine.RestStatus
 import com.fourthbetter.engine.ShiftPlan
 import com.fourthbetter.model.RoutineSettings
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
@@ -45,7 +50,8 @@ import java.time.temporal.ChronoUnit
 sealed interface TimelineItem {
     val key: String
 
-    data class Day(val day: DayPlan, val previous: List<ChangeEntity>) : TimelineItem {
+    /** [earlierStart]: this day's shift starts earlier in the day than the day before's (see [TimelineBuilder.earlierStarts]). */
+    data class Day(val day: DayPlan, val previous: List<ChangeEntity>, val earlierStart: Boolean = false) : TimelineItem {
         override val key get() = "day-${day.date}"
     }
 
@@ -65,7 +71,10 @@ sealed interface TimelineItem {
         val daysOff: Int get() = into?.let { (ChronoUnit.DAYS.between(date, it.shift.date).toInt() - 1).coerceAtLeast(0) } ?: 0
     }
 
-    /** An upcoming shift whose previous finish isn't known: only the backwards part can be shown. */
+    /**
+     * Only sleep, morning and leaving for work, before an upcoming shift: under the last day off before it (2026-12-26), so that day
+     * says when to go to bed; also when the previous finish isn't known and no more than that can be shown.
+     */
     data class BeforeWork(val into: ShiftPlan) : TimelineItem {
         override val key get() = "before-${into.shift.date}"
     }
@@ -73,15 +82,31 @@ sealed interface TimelineItem {
 
 object TimelineBuilder {
 
+    /**
+     * The days whose shift starts earlier in the day than the shift the day before (2026-12-06: going backwards means less sleep;
+     * going later doesn't count). Only a day straight after a work day: after a day off there's no shortened night. The first shift
+     * of each day is the one compared.
+     */
+    fun earlierStarts(firstStarts: Map<LocalDate, LocalTime>): Set<LocalDate> =
+        firstStarts.filter { (date, start) -> firstStarts[date.minusDays(1)]?.let { start < it } == true }.keys
+
+    fun earlierStarts(days: List<DayPlan>): Set<LocalDate> =
+        earlierStarts(days.mapNotNull { day -> day.shifts.firstOrNull()?.let { day.date to it.shift.start.toLocalTime() } }.toMap())
+
     fun build(days: List<DayPlan>, changes: List<ChangeEntity>, s: RoutineSettings, today: LocalDate): List<TimelineItem> {
         val all = days.flatMap { it.shifts }
+        val earlier = earlierStarts(days)
         val out = mutableListOf<TimelineItem>()
-        for (day in days) {
+        for ((i, day) in days.withIndex()) {
             day.shifts.firstOrNull()?.let { first ->
-                if (first.rest.previousShiftEnd == null && !day.date.isBefore(today)) out += TimelineItem.BeforeWork(first)
+                val afterDayOff = days.getOrNull(i - 1)?.shifts?.isEmpty() == true
+                if ((first.rest.previousShiftEnd == null || afterDayOff) && !day.date.isBefore(today)) out += TimelineItem.BeforeWork(first)
             }
 
-            out += TimelineItem.Day(day, changes.filter { it.day == day.date.toEpochDay() && it.oldStartUtc != null }.sortedBy { it.detectedAt })
+            out += TimelineItem.Day(
+                day, changes.filter { it.day == day.date.toEpochDay() && it.oldStartUtc != null }.sortedBy { it.detectedAt },
+                earlierStart = day.date in earlier,
+            )
 
             val last = day.shifts.lastOrNull() ?: continue
             val next = all.firstOrNull { it.shift.start.isAfter(last.shift.end) }
@@ -101,6 +126,9 @@ fun ScheduleList(
     modifier: Modifier = Modifier,
     flingBehavior: FlingBehavior = ScrollableDefaults.flingBehavior(),
 ) {
+    val alarm by WorkAlarm.current.collectAsStateWithLifecycle()
+    fun alarmFor(shift: ShiftPlan?): ZonedDateTime? =
+        alarm?.takeIf { it.shiftStart == shift?.shift?.start?.toInstant()?.toEpochMilli() }?.let { Instant.ofEpochMilli(it.at).atZone(d.now.zone) }
     LazyColumn(
         state = listState,
         flingBehavior = flingBehavior,
@@ -119,6 +147,8 @@ fun ScheduleList(
                     nextShift = item.nextShift,
                     s = d.settings,
                     past = (item.nextShift?.shift?.start ?: item.finish.plusDays(1)).isBefore(d.now),
+                    // With days off before the shift, the alarm is shown under the last of them (the BEFORE WORK box).
+                    alarm = if (item.daysOff > 0) null else alarmFor(item.into),
                 )
                 is TimelineItem.BeforeWork -> AfterWorkBox(
                     title = "BEFORE WORK",
@@ -128,14 +158,16 @@ fun ScheduleList(
                     nextShift = item.into,
                     s = d.settings,
                     past = item.into.shift.start.isBefore(d.now),
+                    alarm = alarmFor(item.into),
+                    showPersonal = false,
                 )
             }
         }
     }
 }
 
-/** "1 NOV" */
-private fun LocalDate.dayMonth() = "$dayOfMonth ${month.name.take(3)}"
+/** "SUN 1 NOV" */
+fun LocalDate.dayMonth() = "${dayOfWeek.name.take(3)} $dayOfMonth ${month.name.take(3)}"
 
 @Composable
 private fun Panel(
@@ -162,8 +194,12 @@ private fun DayBox(item: TimelineItem.Day, isToday: Boolean, past: Boolean) {
     val changed = item.previous.isNotEmpty()
     Panel(a, neon = isToday) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (changed && !past) WarnSquare()
+            // Upcoming days: Mimi-style red neon marks, no box behind them (2026-12-06). Since 2026-12-13 "!" (starts earlier than
+            // the day before, so less sleep) sits on the LEFT of the date and "C" (shift changed) on the right of it.
+            val marks = !past
+            if (marks && item.earlierStart) NeonMarks(changed = false, earlier = true, size = 15.dp, modifier = Modifier.padding(end = 7.dp))
             Text(day.date.dayMonth(), color = (if (isToday) Palette.work else Palette.text).copy(alpha = a), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            if (marks && changed) NeonMarks(changed = true, earlier = false, size = 15.dp, modifier = Modifier.padding(start = 7.dp))
             if (isToday) {
                 Spacer(Modifier.width(8.dp))
                 Text("TODAY", color = Palette.work, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -180,16 +216,21 @@ private fun DayBox(item: TimelineItem.Day, isToday: Boolean, past: Boolean) {
             }
         }
 
-        if (changed && !past) {
-            Text(
-                if (day.shifts.isEmpty()) "⚠ Shift removed" else "⚠ Shift changed",
-                color = Palette.bad, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-        item.previous.forEach { c ->
-            Row(Modifier.padding(top = 2.dp)) {
-                Text("Previous: ", color = Palette.bad.copy(alpha = a), fontSize = 13.sp)
-                Text(fmtRange(c.oldStartUtc!!, c.oldEndUtc!!, c.zone), color = Palette.bad.copy(alpha = a), fontSize = 13.sp, textDecoration = TextDecoration.LineThrough)
+        // Second row (2026-12-01, to save space): "Shift change" on the left and the old time on the right of the same row,
+        // struck through — under the new time, which stays where it always is. Changed more than once: one old time per row.
+        item.previous.forEachIndexed { i, c ->
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (i == 0) {
+                    Text(
+                        if (day.shifts.isEmpty()) "Shift removed" else "Shift change",
+                        color = Palette.bad.copy(alpha = a), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    fmtRange(c.oldStartUtc!!, c.oldEndUtc!!, c.zone),
+                    color = Palette.bad.copy(alpha = a * 0.85f), fontSize = 13.sp, textDecoration = TextDecoration.LineThrough,
+                )
             }
         }
     }
@@ -198,6 +239,7 @@ private fun DayBox(item: TimelineItem.Day, isToday: Boolean, past: Boolean) {
 /**
  * Finish → personal time → sleep → wake → leave, in that order. The red border comes from the
  * calculated plan (the sleep target can't be met), never from the plain gap between shifts.
+ * Stayed up past the planned bedtime (2026-12-26): the times that moved, and the border, are orange instead.
  */
 @Composable
 private fun AfterWorkBox(
@@ -208,10 +250,19 @@ private fun AfterWorkBox(
     nextShift: ShiftPlan?,
     s: RoutineSettings,
     past: Boolean,
+    /** When Fourth Better's alarm rings for this shift; null unless it really is set for it ([WorkAlarm.current]). */
+    alarm: ZonedDateTime? = null,
+    showPersonal: Boolean = true,
 ) {
     val a = if (past) 0.5f else 1f
     val short = plan?.sleepShort == true
-    Panel(a, background = Palette.bg, border = if (short) Palette.bad.copy(alpha = 0.85f * a) else Palette.cardHi) {
+    val late = plan?.stayedUp == true
+    val border = when {
+        late -> Palette.late.copy(alpha = 0.85f * a)
+        short -> Palette.bad.copy(alpha = 0.85f * a)
+        else -> Palette.cardHi
+    }
+    Panel(a, background = Palette.bg, border = border) {
         Text(title, color = Palette.dim.copy(alpha = a), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(bottom = 3.dp))
 
         if (finish != null) {
@@ -229,15 +280,16 @@ private fun AfterWorkBox(
         fun time(z: ZonedDateTime) = if (daysOff > 0) fmtDayTime(z) else fmtTime(z)
 
         val home = plan.arriveHome
-        if (home != null) {
+        if (home != null && showPersonal) {
             val personal = plan.personalTime ?: Duration.ZERO
             val value = when {
-                short || personal.isZero -> "None"
+                personal.isZero -> "None"
                 // Not an hour total here: it would count the nights in between as personal time.
                 daysOff > 0 -> "${fmtTime(home)} · $daysOff ${if (daysOff == 1) "day" else "days"} off"
                 else -> "${fmtTime(home)}–${fmtTime(plan.bedtime)} (${fmtDur(personal)})"
             }
             val color = when {
+                late -> if (daysOff > 0) Palette.text else Palette.late
                 short -> Palette.bad
                 personal < s.minPersonalTime -> Palette.warn
                 else -> Palette.text
@@ -250,29 +302,43 @@ private fun AfterWorkBox(
             short -> "${time(plan.bedtime)}–${time(plan.wakeUp)} (${fmtDur(plan.sleep)}, ${fmtDur(plan.deficit)} short)"
             else -> "${time(plan.bedtime)}–${time(plan.wakeUp)} (${fmtDur(plan.sleep)})"
         }
-        TimeRow("😴 → 🌅", null, sleep, a, if (short) Palette.bad else Palette.text)
-        TimeRow("🌅", "Morning time", "${time(plan.wakeUp)}–${fmtTime(plan.leaveHome)} (${fmtDur(Duration.between(plan.wakeUp, plan.leaveHome))})", a)
+        TimeRow("😴 → 🌅", null, sleep, a, if (late) Palette.late else if (short) Palette.bad else Palette.text)
+        val morning = "${time(plan.wakeUp)}–${fmtTime(plan.leaveHome)}"
+        val morningLength = "(${fmtDur(Duration.between(plan.wakeUp, plan.leaveHome))})"
+        TimeRow(
+            "🌅", "Morning time",
+            // Beside the alarm there isn't room for both on one line: the length goes under the times, never split in the middle.
+            if (alarm == null) "$morning $morningLength" else "${morning.unbroken()} ${morningLength.unbroken()}",
+            a, if (late) Palette.late else Palette.text, alarm,
+        )
         TimeRow("🚶", "Leave for work", "${time(plan.leaveHome)}–${fmtTime(plan.nextShiftStart)} (${fmtDur(s.travelToWork)})", a)
+    }
+}
+
+private fun String.unbroken() = replace(' ', '\u00A0')
+
+/** The alarm set for this shift, in the middle of the Morning time row: ⏰ with a soft red neon ring, then "Sun 09:00". */
+@Composable
+private fun AlarmTag(at: ZonedDateTime, alpha: Float) {
+    Row(Modifier.padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(22.dp).ringGlow(NeonRed, NeonCore, ALARM_GLOW_BRIGHTNESS), contentAlignment = Alignment.Center) { Text("⏰", fontSize = 11.sp) }
+        Text(
+            fmtDayTime(at), color = Palette.text.copy(alpha = alpha), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.padding(start = 3.dp),
+        )
     }
 }
 
 /** One step of the After Work timeline. With no [label], [emoji] is the whole label (the sleep row's 😴 → 🌅). */
 @Composable
-private fun TimeRow(emoji: String, label: String?, value: String, alpha: Float, valueColor: Color = Palette.text) {
+private fun TimeRow(emoji: String, label: String?, value: String, alpha: Float, valueColor: Color = Palette.text, alarm: ZonedDateTime? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 1.5.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(emoji, color = Palette.dim.copy(alpha = alpha), fontSize = 12.sp, modifier = if (label != null) Modifier.width(22.dp) else Modifier)
         if (label != null) Text(label, color = Palette.dim.copy(alpha = alpha), fontSize = 14.sp)
+        if (alarm != null) AlarmTag(alarm, alpha)
         Text(
             value, color = valueColor.copy(alpha = alpha), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.End, modifier = Modifier.weight(1f).padding(start = 12.dp),
         )
     }
-}
-
-@Composable
-private fun WarnSquare() {
-    Box(
-        Modifier.padding(end = 8.dp).size(20.dp).clip(RoundedCornerShape(4.dp)).background(Palette.bad),
-        contentAlignment = Alignment.Center,
-    ) { Text("!", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black) }
 }

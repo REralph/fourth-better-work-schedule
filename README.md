@@ -3,7 +3,7 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-Android-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-90%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-124%20passing-brightgreen)
 ![No internet](https://img.shields.io/badge/internet%20permission-none-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
@@ -17,32 +17,39 @@ It fetches the schedule from the Fourth app by itself (Fourth has no calendar fe
 staff), then adds what the official app doesn't: how much sleep and free time I get between shifts, its
 own work alarm, and an alert when the rota changes.
 
+This is the **Android** app. An iPhone version, which reads the schedule from a screenshot, is on its way.
+
 ## Highlights
 
 - **Opens straight on your schedule.** No feed and no waiting for pages: the shifts are stored on the
-  phone, so the calendar and the day-by-day list show at once.
+  phone, so the calendar and the day-by-day list show at once, always on today.
 - **Reads another app's screen safely.** An Android **AccessibilityService**, limited to the Fourth app,
   parses the "My Schedule" screen into shifts. A nightly check runs when the phone is unlocked, behind
-  a full-screen cover so Fourth never pops up during the day, and opening My Schedule yourself is
-  captured too. Fourth's own notifications only mark the rota as due for a refresh.
+  a full-screen cover that says what it is doing and how long it usually takes, so Fourth never pops up
+  during the day. Opening My Schedule yourself is captured too. Fourth's own notifications only mark the
+  rota as due for a refresh.
 - **Sleep and routine planner.** It works backwards from the next shift: when to leave, when to wake,
   when to go to bed for the sleep you want (with a latest-bedtime limit), and how much personal time is
-  left after travelling home. Short nights are flagged in red.
-- **Its own work alarm.** It rings on working days only (earlier for early shifts, never later than
-  09:00), shows over the lock screen with snooze and dismiss, and re-sets itself after every rota change
-  and reboot.
-- **Change detection.** A new, moved or removed shift is noticed and reported.
+  left after travelling home. Short nights are flagged in red, and if you stay up past your bedtime the
+  night is worked out again from that moment.
+- **Its own work alarm.** It rings on working days only. Morning, midday and afternoon shifts each have
+  their own alarm: a number of hours before the start, or a set time. Choose any alarm sound or song, test
+  it in ten seconds, and snooze or dismiss it over the lock screen. It re-sets itself after every rota
+  change and reboot, and warns you if a phone setting would keep it silent.
+- **Change detection.** A new, moved or removed shift is reported, kept in a history and marked on the
+  calendar with a neon **C**. A **!** marks a shift that starts earlier than the day before's.
 - **Shares only what is needed.** Shift start and end times are offered to my other app,
-  [Mimi](https://github.com/REralph/mimi-self-improvement-desktop), through a **ContentProvider** protected by a
+  [ME](https://github.com/REralph/me-self-improvement-android), through a **ContentProvider** protected by a
   signature permission. The job title, workplace, notifications and raw screen text are never shared.
 - **Private by design.** There is **no INTERNET permission**: nothing leaves the phone.
-- Scrolling month calendar with a day-by-day timeline, a light that follows the day you scroll to, and
-  a Settings page with a "Connect work schedule" flow for new users.
+- A month calendar that scrolls freely with a day-by-day timeline below it, and a light that follows the
+  day you scroll to. A "Connect work schedule" flow sets it up for new users.
 
 ## Tech stack
 
 Kotlin · Jetpack Compose (Material 3) · Room · AccessibilityService · NotificationListenerService ·
-AlarmManager (exact alarm clock) · ContentProvider · BroadcastReceivers · JUnit (90 unit tests)
+AlarmManager (exact alarm clock) · ContentProvider · BroadcastReceivers · JUnit (124 unit tests, run on
+every push by GitHub Actions)
 
 ## Build and run
 

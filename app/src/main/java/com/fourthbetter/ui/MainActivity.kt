@@ -37,9 +37,11 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Back to today (2026-11-29): when the app comes back after being out of sight (screen off or another app)
-     * for [AWAY_RESET_MS] or more, this is bumped and the main page goes back to today's date.
+     * for [BackToToday.AWAY_MS] or more, this is bumped and the main page goes back to today's date.
      */
     private var backToToday by mutableIntStateOf(0)
+
+    /** When the app was put away (elapsedRealtime), 0 while it's on screen. Kept in the saved state, so it survives Android closing the app in the background. */
     private var stoppedAt = 0L
 
     /** A page asked for by the intent that started or woke the app ([EXTRA_OPEN_SCREEN]: "settings" or "connect"); the root shows it once and clears it. */
@@ -47,6 +49,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android may have closed the app while it was away; it comes back with the time it was put away (2026-12-08).
+        stoppedAt = savedInstanceState?.getLong(KEY_STOPPED_AT) ?: 0L
         handleSyncIntent(intent)
         openRequest = intent?.getStringExtra(EXTRA_OPEN_SCREEN)
         val app = application as FourthBetterApp
@@ -59,13 +63,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (stoppedAt != 0L && SystemClock.elapsedRealtime() - stoppedAt >= AWAY_RESET_MS) backToToday++
+        if (BackToToday.due(stoppedAt, SystemClock.elapsedRealtime())) backToToday++
         stoppedAt = 0L
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(KEY_STOPPED_AT, stoppedAt)
     }
 
     override fun onResume() {
         super.onResume()
         resumeTick++
+        (application as FourthBetterApp).noteOpened()
     }
 
     override fun onStop() {
@@ -90,12 +100,11 @@ class MainActivity : ComponentActivity() {
         /** Starts the app on a page: "settings" or "connect" (the work-schedule page). Opens only a page of this app; nothing else is done. */
         const val EXTRA_OPEN_SCREEN = "com.fourthbetter.OPEN_SCREEN"
 
-        /** Away this long (the user said "about five to 10 minutes") and the main page goes back to today. */
-        const val AWAY_RESET_MS = 5 * 60 * 1000L
+        private const val KEY_STOPPED_AT = "com.fourthbetter.STOPPED_AT"
     }
 }
 
-private enum class Screen { TIMELINE, HISTORY, SETTINGS, AUTO_CHECK, CONNECT }
+private enum class Screen { TIMELINE, HISTORY, SETTINGS, AUTO_CHECK, CONNECT, AUTO_ALARM }
 
 @Composable
 private fun AppRoot(app: FourthBetterApp, resumeTick: Int, backToToday: Int, openRequest: String?, onOpenHandled: () -> Unit) {
@@ -123,6 +132,7 @@ private fun AppRoot(app: FourthBetterApp, resumeTick: Int, backToToday: Int, ope
     val notifications by app.repository.notifications.collectAsStateWithLifecycle(emptyList())
     val raw by app.repository.rawCaptures.collectAsStateWithLifecycle(emptyList())
     val settings by app.settings.settings.collectAsStateWithLifecycle()
+    val lateBeds by app.lateNights.beds.collectAsStateWithLifecycle()
     val devMode by app.settings.devMode.collectAsStateWithLifecycle()
     val sync by SyncCoordinator.state.collectAsStateWithLifecycle()
     val now by produceState(ZonedDateTime.now(), resumeTick) {
@@ -132,13 +142,19 @@ private fun AppRoot(app: FourthBetterApp, resumeTick: Int, backToToday: Int, ope
         }
     }
 
-    val data = AppData(now, shifts, covered, changes, statuses, notifications, raw, settings, sync)
+    val data = AppData(now, shifts, covered, changes, statuses, notifications, raw, settings, sync, lateBeds)
 
     CompositionLocalProvider(LocalDevMode provides devMode) {
         Box(Modifier.fillMaxSize().background(Palette.bg).safeDrawingPadding()) {
             when (screen) {
                 Screen.TIMELINE -> Column(Modifier.devRef("PAGE-001", Alignment.BottomCenter).fillMaxSize()) {
-                    TopBar(data, onHistory = { screen = Screen.HISTORY }, onSettings = { screen = Screen.SETTINGS }, onAutoCheck = { screen = Screen.AUTO_CHECK })
+                    TopBar(
+                        data,
+                        onHistory = { screen = Screen.HISTORY },
+                        onSettings = { screen = Screen.SETTINGS },
+                        onAutoCheck = { screen = Screen.AUTO_CHECK },
+                        onAutoAlarm = { screen = Screen.AUTO_ALARM },
+                    )
                     ScheduleHome(data, backToToday)
                 }
                 Screen.HISTORY -> Box(Modifier.devRef("PAGE-003", Alignment.BottomCenter).fillMaxSize()) {
@@ -149,6 +165,9 @@ private fun AppRoot(app: FourthBetterApp, resumeTick: Int, backToToday: Int, ope
                 }
                 Screen.SETTINGS -> Box(Modifier.devRef("PAGE-002", Alignment.BottomCenter).fillMaxSize()) {
                     SettingsScreen(data, app, resumeTick, onBack = { screen = Screen.TIMELINE })
+                }
+                Screen.AUTO_ALARM -> Box(Modifier.devRef("PAGE-006", Alignment.BottomCenter).fillMaxSize()) {
+                    AutoAlarmScreen(data, app, resumeTick, onBack = { screen = Screen.TIMELINE })
                 }
                 Screen.CONNECT -> Box(Modifier.devRef("PAGE-005", Alignment.BottomCenter).fillMaxSize()) {
                     ConnectScreen(data, app, resumeTick, onDone = { screen = Screen.TIMELINE })

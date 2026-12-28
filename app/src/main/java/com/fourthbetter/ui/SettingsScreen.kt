@@ -87,6 +87,7 @@ fun SettingsScreen(d: AppData, app: FourthBetterApp, resumeTick: Int, onBack: ()
         Card(modifier = Modifier.devRef("SET-001")) {
             SectionTitle("Schedule")
             DurationSetting("Getting ready before work", s.gettingReady, step = 5) { v -> set { it.copy(gettingReady = v) } }
+            DurationSetting("Getting ready at the least", s.leastGettingReady, step = 5) { v -> set { it.copy(leastGettingReady = v) } }
             DurationSetting("Travel to work", s.travelToWork, step = 5) { v -> set { it.copy(travelToWork = v) } }
             DurationSetting("Travel home", s.travelHome, step = 5) { v -> set { it.copy(travelHome = v) } }
             DurationSetting("Personal time before sleep", s.minPersonalTime, step = 15) { v -> set { it.copy(minPersonalTime = v) } }
@@ -110,14 +111,16 @@ fun SettingsScreen(d: AppData, app: FourthBetterApp, resumeTick: Int, onBack: ()
                 Text("Not ringing yet: choose your work app above — the alarm follows its schedule.", color = Palette.warn, fontSize = 13.sp)
             }
             if (alarmOn && workApp != null) {
-                val next = remember(resumeTick, d.shifts, alarmOn) { com.fourthbetter.alarm.WorkAlarmRule.nextAlarm(d.shifts, d.now) }
+                val plan = remember(resumeTick) { com.fourthbetter.alarm.WorkAlarm.plan(context) }
+                val next = remember(resumeTick, d.shifts, alarmOn) { com.fourthbetter.alarm.WorkAlarmRule.nextAlarm(d.shifts, d.now, plan) }
                 Text(
                     next?.let { (shift, at) -> "Next: ${fmtDay(at.toLocalDate())} ${fmtTime(at)} · for the ${fmtTime(shift.start)} shift" }
                         ?: "No upcoming shift — no alarm set",
                     color = Palette.text, fontSize = 14.sp,
                 )
                 Text(
-                    "Shifts before 08:00: 1h 30m before. From 08:00: 2 hours before, never later than 09:00. Days off: no alarm.",
+                    com.fourthbetter.alarm.ShiftKind.entries.joinToString(" · ") { "${it.title}: ${plan[it].summary()}" } +
+                        ". Days off: no alarm. Hold ⏰ at the top of the main page for the times, the alarm sound and a test ring.",
                     color = Palette.dim, fontSize = 12.sp,
                 )
             }

@@ -9,10 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
-import android.widget.TextView
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +19,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.fourthbetter.FourthBetterApp
 import com.fourthbetter.ui.MainActivity
+import com.fourthbetter.ui.ScanCoverView
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 
@@ -89,21 +87,33 @@ class FourthScreenReaderService : AccessibilityService() {
         super.onDestroy()
     }
 
-    // ---- cover: hides Fourth while it is being read
+    // ---- cover: hides Fourth while it is being read (the star screen with the steps and the time bar, ScanCoverView)
 
-    private var cover: View? = null
+    private var cover: ScanCoverView? = null
     private var coverShownAt = 0L
 
-    private fun showCover() {
+    /** The step the check is on, kept so a cover that appears part-way through (pop-up check falling back) starts on the right one. */
+    private var step = ScanStep.OPENING
+
+    private fun setStep(next: ScanStep) {
+        step = next
+        cover?.setStep(next)
+    }
+
+    /** [preview]: the debug look at the cover (no check, nothing opened); it lets every touch through to what is underneath. */
+    private fun showCover(preview: Boolean = false) {
         if (cover != null) return
-        val view = TextView(this).apply {
-            val dev = getSharedPreferences("routine", MODE_PRIVATE).getBoolean("devMode", false)
-            text = "Fourth Better\n\nChecking your schedule…" + if (dev) "\n\n[SYNC-003]" else ""
-            setTextColor(0xFFE8EDF2.toInt())
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setBackgroundColor(0xFF101418.toInt())
-        }
+        val running = SyncCoordinator.state.value as? SyncCoordinator.State.Running
+        val history = ScanTimes.history(this)
+        val view = ScanCoverView(
+            this,
+            startedAt = running?.startedAt ?: System.currentTimeMillis(),
+            estimateMs = ScanEstimate.estimateMs(history),
+            basis = ScanEstimate.basisText(history),
+            automatic = running?.background == true,
+            dev = getSharedPreferences("routine", MODE_PRIVATE).getBoolean("devMode", false),
+        )
+        view.setStep(step)
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -112,7 +122,8 @@ class FourthScreenReaderService : AccessibilityService() {
             // Keep screen on: the scan must finish before the screen timeout locks the phone.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                (if (preview) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0),
             PixelFormat.OPAQUE,
         )
         runCatching { getSystemService(WindowManager::class.java).addView(view, lp) }
@@ -121,6 +132,7 @@ class FourthScreenReaderService : AccessibilityService() {
     }
 
     private fun hideCover() {
+        stopPreview()
         val v = cover ?: return
         cover = null
         runCatching { getSystemService(WindowManager::class.java).removeView(v) }
@@ -223,6 +235,8 @@ class FourthScreenReaderService : AccessibilityService() {
     }
 
     internal fun onSyncStarted(popup: Boolean) {
+        if (previewing) hideCover()
+        step = ScanStep.OPENING
         lastText = null
         menuTappedAt = 0
         scheduleTappedAt = 0
@@ -249,6 +263,7 @@ class FourthScreenReaderService : AccessibilityService() {
             return
         }
         if (!onSchedule) return
+        if (SyncCoordinator.isRunning && step != ScanStep.LOADING) setStep(ScanStep.READING)
 
         val joined = texts.joinToString("\n")
         if (joined == lastText && !SyncCoordinator.isRunning) return
@@ -261,9 +276,10 @@ class FourthScreenReaderService : AccessibilityService() {
             if (changes != null) {
                 if (changes.isNotEmpty()) Notifier.notifyChanges(this@FourthScreenReaderService, changes)
                 AlarmAdvisor.check(this@FourthScreenReaderService)
-                if (syncing) handler.post { completeSync(changes.size) }
+                if (syncing) handler.post { completeSync(changes.size, NoticeText.upcoming(changes, java.time.LocalDate.now()).size) }
             } else if (syncing) {
                 // Still loading or on another tab — keep waiting until the timeout.
+                handler.post { if (SyncCoordinator.isRunning) setStep(ScanStep.LOADING) }
                 scheduleRead(1500)
             }
         }
@@ -296,10 +312,14 @@ class FourthScreenReaderService : AccessibilityService() {
         return found
     }
 
-    private fun completeSync(changes: Int) {
+    private fun completeSync(changes: Int, upcomingChanges: Int) {
         if (!SyncCoordinator.isRunning) return
+        Notifier.checkResult(this, upcomingChanges)
         handler.removeCallbacks(timeoutRunnable)
         val background = SyncCoordinator.isBackground
+        (SyncCoordinator.state.value as? SyncCoordinator.State.Running)?.let { ScanTimes.record(this, System.currentTimeMillis() - it.startedAt) }
+        step = ScanStep.DONE
+        cover?.done(changes)
         SyncCoordinator.finish(changes)
         if (popupMode) {
             // Pop-up: just close it — you're still where you were, so there's nowhere to go back to.
@@ -309,10 +329,10 @@ class FourthScreenReaderService : AccessibilityService() {
             // Automatic check: leave Fourth and go back to the home screen, then drop the cover.
             AutoSync.recordSuccess(this)
             performGlobalAction(GLOBAL_ACTION_HOME)
-            handler.postDelayed({ hideCover() }, 600)
+            handler.postDelayed({ hideCover() }, COVER_DONE_MS)
         } else {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            handler.postDelayed({ hideCover() }, 600)
+            handler.postDelayed({ hideCover() }, COVER_DONE_MS)
         }
     }
 
@@ -328,6 +348,7 @@ class FourthScreenReaderService : AccessibilityService() {
             if (menu != null) {
                 tap(menu)
                 menuTappedAt = now
+                setStep(ScanStep.MENU)
                 scheduleRead(1200)
             } else {
                 scheduleRead(1500)
@@ -338,6 +359,7 @@ class FourthScreenReaderService : AccessibilityService() {
         if (item != null) {
             tap(item)
             scheduleTappedAt = now
+            setStep(ScanStep.SCHEDULE)
         }
         scheduleRead(2000)
     }
@@ -381,8 +403,43 @@ class FourthScreenReaderService : AccessibilityService() {
         }
     }
 
+    // ---- debug preview of the cover: shows it with made-up steps, opens nothing, reads nothing, and lets touches through
+
+    private var previewing = false
+    private val previewSteps = ArrayList<Runnable>()
+
+    internal fun previewCover() {
+        if (SyncCoordinator.isRunning || cover != null) return
+        step = ScanStep.OPENING
+        previewing = true
+        showCover(preview = true)
+        fun at(ms: Long, block: () -> Unit) = Runnable(block).also { previewSteps += it; handler.postDelayed(it, ms) }
+        at(2_500) { setStep(ScanStep.MENU) }
+        at(5_000) { setStep(ScanStep.SCHEDULE) }
+        at(7_500) { setStep(ScanStep.READING) }
+        at(11_000) { cover?.done(0) }
+        at(11_000 + COVER_DONE_MS) { hideCover() }
+    }
+
+    private fun stopPreview() {
+        if (!previewing) return
+        previewing = false
+        previewSteps.forEach { handler.removeCallbacks(it) }
+        previewSteps.clear()
+    }
+
     companion object {
         private const val TAG = "FourthScreenReader"
+
+        /** How long the finished cover stays up: long enough to see the full bar and what was found. */
+        private const val COVER_DONE_MS = 900L
+
+        /** Debug builds: a look at the cover without a check (adb broadcast com.fourthbetter.debug.SCAN_COVER). */
+        fun previewCover() {
+            val svc = instance
+            if (svc == null) Log.w(TAG, "Cover preview requested but service not connected")
+            svc?.handler?.post { svc.previewCover() }
+        }
         @Volatile private var instance: FourthScreenReaderService? = null
 
         fun isConnected() = instance != null

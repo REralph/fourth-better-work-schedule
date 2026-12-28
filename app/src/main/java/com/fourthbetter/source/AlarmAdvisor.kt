@@ -35,13 +35,13 @@ object AlarmAdvisor {
     }
 
     /** The next wake-up the Work alarm should be set for (first shift whose wake-up is still ahead). */
-    fun nextWake(shifts: List<Shift>, covered: Set<LocalDate>, settings: RoutineSettings, now: ZonedDateTime): ShiftPlan? =
-        Planner.days(now.toLocalDate().minusDays(1), 10, shifts, covered, settings)
+    fun nextWake(shifts: List<Shift>, covered: Set<LocalDate>, settings: RoutineSettings, now: ZonedDateTime, lateBeds: Map<Long, Long> = emptyMap()): ShiftPlan? =
+        Planner.days(now.toLocalDate().minusDays(1), 10, shifts, covered, settings, lateBeds)
             .flatMap { it.shifts }
             .firstOrNull { it.rest.wakeUp.isAfter(now) }
 
-    fun advise(shifts: List<Shift>, covered: Set<LocalDate>, settings: RoutineSettings, now: ZonedDateTime): Advice? {
-        val next = nextWake(shifts, covered, settings, now)
+    fun advise(shifts: List<Shift>, covered: Set<LocalDate>, settings: RoutineSettings, now: ZonedDateTime, lateBeds: Map<Long, Long> = emptyMap()): Advice? {
+        val next = nextWake(shifts, covered, settings, now, lateBeds)
         if (next != null && Duration.between(now, next.rest.wakeUp) <= horizon) return Advice.SetTo(next)
         // No work wake-up soon. If tomorrow is a confirmed day off after a working day, the alarm
         // that was set for today would ring again tomorrow if it repeats.
@@ -54,15 +54,16 @@ object AlarmAdvisor {
 
     /** Posts the advice notification if it differs from the last one — never the same advice twice. */
     suspend fun check(context: Context) {
-        if (com.fourthbetter.alarm.WorkAlarm.isEnabled(context)) return
+        // Fourth Better's own alarm is on: make sure it's set, which also says so once it's near ("Alarm set 10:00 for work").
+        if (com.fourthbetter.alarm.WorkAlarm.isEnabled(context)) return com.fourthbetter.alarm.WorkAlarm.reschedule(context)
         val app = context.applicationContext as FourthBetterApp
         val advice = advise(
             app.repository.shifts.first(), app.repository.coveredDays.first(),
-            app.settings.settings.value, ZonedDateTime.now(),
+            app.settings.settings.value, ZonedDateTime.now(), app.lateNights.beds.value,
         ) ?: return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString("lastAdvice", null) == advice.key) return
         prefs.edit().putString("lastAdvice", advice.key).putLong("lastAdviceAt", System.currentTimeMillis()).apply()
-        Notifier.alarmAdvice(context, advice, app.settings.settings.value)
+        Notifier.alarmAdvice(context, advice)
     }
 }

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -24,14 +25,20 @@ import com.fourthbetter.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import com.fourthbetter.ui.fmtTime
+import java.time.Instant
+import java.time.ZoneId
 
 /**
- * Plays the alarm (alarm volume, looping, with vibration) while the ringing screen is up, and keeps
- * a notification with Snooze and Dismiss. Stops by itself after [MAX_RING] so it never rings forever.
+ * The alarm ringing: started by [AlarmReceiver] when the alarm goes off. Plays the chosen sound (alarm volume, looping) with
+ * vibration, and shows a notification with Snooze and Dismiss whose full-screen part opens the ringing screen
+ * ([AlarmActivity]) over the lock screen. Stops by itself after [MAX_RING_MS] so it never rings forever.
  */
 class AlarmService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
+    /** This ring is a test from the ⏰ page: Snooze / Dismiss just stop it. */
+    private var test = false
     private val autoStop = Runnable {
         Log.i(TAG, "Rang for ${MAX_RING_MS / 60_000} minutes without an answer — stopping")
         finishRinging(Action.DISMISS)
@@ -43,39 +50,40 @@ class AlarmService : Service() {
         when (intent?.action) {
             ACTION_SNOOZE -> finishRinging(Action.SNOOZE)
             ACTION_DISMISS -> finishRinging(Action.DISMISS)
-            else -> startRinging(intent?.getBooleanExtra(WorkAlarm.EXTRA_SILENT_TEST, false) == true)
+            else -> startRinging(intent)
         }
         return START_NOT_STICKY
     }
 
-    private fun startRinging(silentTest: Boolean) {
-        val notification = notification()
+    private fun startRinging(intent: Intent?) {
+        val silentTest = intent?.getBooleanExtra(WorkAlarm.EXTRA_SILENT_TEST, false) == true
+        if (_ringing.value && player != null) return // already ringing
+        test = intent?.getBooleanExtra(WorkAlarm.EXTRA_TEST, false) == true
+        // Set before the notification goes up: the ringing screen it opens closes itself if nothing is ringing.
+        _ringing.value = true
+        val notification = notification(intent)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        _ringing.value = true
         if (!silentTest) playSound()
         vibrate(if (silentTest) 2 else -1)
         handler.removeCallbacks(autoStop)
         handler.postDelayed(autoStop, if (silentTest) SILENT_TEST_MS else MAX_RING_MS)
     }
 
+    /**
+     * The chosen sound (music or an alarm sound), or the phone's alarm sound if none is chosen or the chosen one can't be played
+     * (a music file deleted or moved, say) — so the alarm is never silent because of the choice.
+     */
     private fun playSound() {
         if (player != null) return
-        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: return
-        player = runCatching {
-            MediaPlayer().apply {
-                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                setDataSource(this@AlarmService, uri)
-                isLooping = true
-                prepare()
-                start()
-            }
-        }.onFailure { Log.w(TAG, "Couldn't play the alarm sound", it) }.getOrNull()
+        val fallback = listOfNotNull(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+        for (uri in listOfNotNull(WorkAlarm.soundUri(this)) + fallback) {
+            player = startPlayer(this, uri, looping = true)
+            if (player != null) return
+        }
     }
 
     /** [repeatTimes] -1 = keep vibrating until stopped. */
@@ -98,8 +106,13 @@ class AlarmService : Service() {
         getSystemService(Vibrator::class.java)?.cancel()
         _ringing.value = false
         val app = application as FourthBetterApp
+        val wasTest = test
         app.scope.launch {
-            if (action == Action.SNOOZE) WorkAlarm.snooze(this@AlarmService) else WorkAlarm.dismiss(this@AlarmService)
+            when {
+                wasTest -> WorkAlarm.reschedule(this@AlarmService) // a test never snoozes or moves the real alarm
+                action == Action.SNOOZE -> WorkAlarm.snooze(this@AlarmService)
+                else -> WorkAlarm.dismiss(this@AlarmService)
+            }
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -114,19 +127,27 @@ class AlarmService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(): Notification {
+    private fun notification(intent: Intent?): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Work alarm", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) },
         )
-        val open = PendingIntent.getActivity(
-            this, 40, Intent(this, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val screen = Intent(this, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent?.extras?.let { screen.putExtras(it) }
+        val open = PendingIntent.getActivity(this, 40, screen, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val zone = ZoneId.systemDefault()
+        val start = intent?.getLongExtra(WorkAlarm.EXTRA_SHIFT_START, 0)?.takeIf { it != 0L }?.let { Instant.ofEpochMilli(it).atZone(zone) }
+        val end = intent?.getLongExtra(WorkAlarm.EXTRA_SHIFT_END, 0)?.takeIf { it != 0L }?.let { Instant.ofEpochMilli(it).atZone(zone) }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle("Work alarm")
-            .setContentText("Time to get up for work")
+            .setContentTitle(
+                when {
+                    test -> "Test alarm"
+                    start != null -> ShiftKind.of(start.toLocalTime()).alarmName
+                    else -> "Work alarm"
+                },
+            )
+            .setContentText(if (start != null && end != null) "Shift ${fmtTime(start)}–${fmtTime(end)}" else "Time to get up for work")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true)
@@ -157,5 +178,16 @@ class AlarmService : Service() {
         fun send(c: Context, action: String) {
             c.startService(Intent(c, AlarmService::class.java).setAction(action))
         }
+
+        /** Plays [uri] at alarm volume, or returns null if it can't be played. Also used to preview a sound on the ⏰ page. */
+        fun startPlayer(c: Context, uri: Uri, looping: Boolean): MediaPlayer? = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                setDataSource(c, uri)
+                isLooping = looping
+                prepare()
+                start()
+            }
+        }.onFailure { Log.w(TAG, "Couldn't play $uri", it) }.getOrNull()
     }
 }

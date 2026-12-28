@@ -36,10 +36,12 @@ data class RestPlan(
     val totalGap: Duration?,
     /** Sleep actually possible: the target, or less if the gap is too short. */
     val sleep: Duration,
-    /** Home → wake-up minus the sleep target: negative = sleep deficit. */
+    /** The most sleep there is room for (bed → latest possible wake-up) minus the sleep target: negative = sleep deficit. */
     val balance: Duration?,
     val status: RestStatus,
     val meetsStatutoryRest: Boolean?,
+    /** You were still up after the planned bedtime, so bed, sleep, wake-up and morning were worked out again from then ([LateNight]). */
+    val stayedUp: Boolean = false,
 ) {
     val deficit: Duration get() = balance?.takeIf { it.isNegative }?.negated() ?: Duration.ZERO
     val sleepShort: Boolean get() = deficit > Duration.ZERO
@@ -50,17 +52,48 @@ object RestEngine {
     /**
      * Works backwards from the next shift: start − travel = leave home, − getting ready = wake up,
      * − required sleep = bed. Whatever is left between getting home and bedtime is personal time.
-     * If there isn't room for full sleep, personal time is zero and you go to bed as soon as you
-     * get home.
+     * If there isn't room for that, personal time is zero and you go to bed as soon as you get home;
+     * the morning shrinks towards [RoutineSettings.leastGettingReady] first, and only then does sleep.
      *
      * A later start doesn't mean staying up later: when that bedtime is past
      * [RoutineSettings.latestBedtime], bed moves back to it and wake-up moves with it, so sleep stays
      * at the target and the spare time becomes a longer morning before leaving home.
+     *
+     * [stillUpAt]: the last time you were known to be up that night. When it's past the planned bedtime it is the
+     * bedtime, and what follows moves with it by the same rule: full sleep while the least morning allows it.
      */
-    fun plan(previousShiftEnd: ZonedDateTime?, nextShiftStart: ZonedDateTime, s: RoutineSettings): RestPlan {
+    fun plan(previousShiftEnd: ZonedDateTime?, nextShiftStart: ZonedDateTime, s: RoutineSettings, stillUpAt: ZonedDateTime? = null): RestPlan {
+        val planned = planned(previousShiftEnd, nextShiftStart, s)
+        if (stillUpAt == null || planned.status == RestStatus.BREAK) return planned
+        if (!stillUpAt.isAfter(planned.bedtime) || !stillUpAt.isBefore(planned.leaveHome)) return planned
+        val bed = stillUpAt.withZoneSameInstant(nextShiftStart.zone)
+        val (wake, sleep, balance) = sleepFrom(bed, planned.leaveHome, s)
+        val personal = planned.arriveHome?.let { Duration.between(it, bed) }
+        return planned.copy(
+            personalTime = personal, bedtime = bed, wakeUp = wake, sleep = sleep, balance = balance, stayedUp = true,
+            status = if (planned.status == RestStatus.NO_PREVIOUS) planned.status else restStatus(balance, personal ?: Duration.ZERO, s),
+        )
+    }
+
+    private data class Night(val wake: ZonedDateTime, val sleep: Duration, val balance: Duration)
+
+    /** Going to bed at [bed]: full sleep, or as much as leaves the least morning before [leaveHome]. */
+    private fun sleepFrom(bed: ZonedDateTime, leaveHome: ZonedDateTime, s: RoutineSettings): Night {
+        val lastWake = leaveHome.minus(minOf(s.leastGettingReady, s.gettingReady))
+        val room = Duration.between(bed, lastWake)
+        val balance = room.minus(s.targetSleep)
+        return if (balance.isNegative) Night(lastWake, maxOf(room, Duration.ZERO), balance) else Night(bed.plus(s.targetSleep), s.targetSleep, balance)
+    }
+
+    private fun restStatus(balance: Duration, personal: Duration, s: RoutineSettings) = when {
+        !balance.isNegative -> if (personal >= s.minPersonalTime) RestStatus.OK else RestStatus.WARNING
+        balance.negated() <= s.severeDeficit -> RestStatus.WARNING
+        else -> RestStatus.CONFLICT
+    }
+
+    private fun planned(previousShiftEnd: ZonedDateTime?, nextShiftStart: ZonedDateTime, s: RoutineSettings): RestPlan {
         val leaveHome = nextShiftStart.minus(s.travelToWork)
-        val latestWake = leaveHome.minus(s.gettingReady)
-        val fullSleepBed = latestWake.minus(s.targetSleep)
+        val fullSleepBed = leaveHome.minus(s.gettingReady).minus(s.targetSleep)
 
         if (previousShiftEnd == null) {
             val bed = earlierBedtime(fullSleepBed, null, s) ?: fullSleepBed
@@ -74,30 +107,15 @@ object RestEngine {
 
         val gap = Duration.between(previousShiftEnd, nextShiftStart)
         val arriveHome = previousShiftEnd.plus(s.travelHome)
-        val homeToWake = Duration.between(arriveHome, latestWake)
-        val balance = homeToWake.minus(s.targetSleep)
-        val fullSleep = !balance.isNegative
-
-        val bedtime = when {
-            fullSleep -> earlierBedtime(fullSleepBed, arriveHome, s) ?: fullSleepBed
-            else -> arriveHome
-        }
-        val wakeUp = if (fullSleep) bedtime.plus(s.targetSleep) else latestWake
-        val sleep = when {
-            fullSleep -> s.targetSleep
-            homeToWake.isNegative -> Duration.ZERO
-            else -> homeToWake
-        }
-        val personal = if (fullSleep) Duration.between(arriveHome, bedtime) else Duration.ZERO
+        val bedtime = if (arriveHome.isAfter(fullSleepBed)) arriveHome else earlierBedtime(fullSleepBed, arriveHome, s) ?: fullSleepBed
+        val (wakeUp, sleep, balance) = sleepFrom(bedtime, leaveHome, s)
+        val personal = Duration.between(arriveHome, bedtime)
 
         val sameDay = previousShiftEnd.toLocalDate() == nextShiftStart.toLocalDate()
         val status = when {
             gap.isNegative -> RestStatus.CONFLICT // overlapping shifts
             sameDay && gap < s.splitShiftBreak -> RestStatus.BREAK
-            fullSleep && personal >= s.minPersonalTime -> RestStatus.OK
-            fullSleep -> RestStatus.WARNING
-            balance.negated() <= s.severeDeficit -> RestStatus.WARNING
-            else -> RestStatus.CONFLICT
+            else -> restStatus(balance, personal, s)
         }
 
         return RestPlan(

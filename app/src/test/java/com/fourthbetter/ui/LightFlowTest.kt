@@ -68,4 +68,15 @@ class LightFlowTest {
         val f = LightFlowCalc.compute(workDays, listOf(3 to -60, 4 to 0), h)!!
         assertEquals(LightFlow(d18), f)
     }
+
+    // Today is only red neon (2026-12-13): no white near it while the light is on it, fading in as the light moves on.
+    @Test fun noWhiteWhileTheLightIsOnToday() {
+        assertEquals(0f, LightFlow(d16).whiteStrength(today = d16), 0.001f)
+        assertEquals(1f, LightFlow(d17).whiteStrength(today = d16), 0.001f)
+        assertEquals(0.25f, LightFlow(d16, d17, 0.25f).whiteStrength(today = d16), 0.001f) // leaving today
+        assertEquals(0.25f, LightFlow(d15(), d16, 0.75f).whiteStrength(today = d16), 0.001f) // arriving at today
+        assertEquals(1f, LightFlow(d17, d18, 0.5f).whiteStrength(today = d16), 0.001f)
+    }
+
+    private fun d15() = d16.minusDays(1)
 }

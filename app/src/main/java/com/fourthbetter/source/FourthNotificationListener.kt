@@ -35,7 +35,7 @@ class FourthNotificationListener : NotificationListenerService() {
             }
             // Never opens Fourth by itself: the only way to read the new schedule is Fourth's screen,
             // so offer a one-tap refresh (and the timeline shows the schedule may be out of date).
-            if (looksLikeChange) Notifier.promptSync(context, listOfNotNull(title, text).joinToString(" — "))
+            if (looksLikeChange) Notifier.promptSync(context)
         }
 
         val scheduleWords = Regex("shift|schedule|rota|roster|published|swap|cover|hours", RegexOption.IGNORE_CASE)

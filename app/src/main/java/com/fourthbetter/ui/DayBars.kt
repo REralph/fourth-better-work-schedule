@@ -37,7 +37,10 @@ object DayBars {
 }
 
 /** Draws the two bars over the schedule (this DrawScope = the schedule's area). */
-fun DrawScope.drawDayBars(flow: LightFlow, dayBoxes: List<Pair<Int, LocalDate>>, sections: List<IntRange>, info: LazyListLayoutInfo) {
+fun DrawScope.drawDayBars(flow: LightFlow, dayBoxes: List<Pair<Int, LocalDate>>, sections: List<IntRange>, info: LazyListLayoutInfo, today: LocalDate) {
+    // None beside today's box: today is only red neon (2026-12-13, see whiteStrength).
+    val strength = flow.whiteStrength(today)
+    if (strength <= 0f) return
     val k = dayBoxes.indexOfFirst { it.second == flow.from }
     if (k < 0 || k > sections.lastIndex) return
     val visible = info.visibleItemsInfo.map { Triple(it.index, it.offset - info.viewportStartOffset, it.size) }
@@ -51,6 +54,6 @@ fun DrawScope.drawDayBars(flow: LightFlow, dayBoxes: List<Pair<Int, LocalDate>>,
     // A little in from each end, so the rounded tips sit beside the cards rather than past them.
     val tip = 6.dp.toPx()
     val x = 5.dp.toPx()
-    drawNeonBar(x, top + tip, bottom - tip, WhiteTube, WhiteCore, WHITE_NEON_BRIGHTNESS)
-    drawNeonBar(size.width - x, top + tip, bottom - tip, WhiteTube, WhiteCore, WHITE_NEON_BRIGHTNESS)
+    drawNeonBar(x, top + tip, bottom - tip, WhiteTube, WhiteCore, WHITE_NEON_BRIGHTNESS * strength)
+    drawNeonBar(size.width - x, top + tip, bottom - tip, WhiteTube, WhiteCore, WHITE_NEON_BRIGHTNESS * strength)
 }

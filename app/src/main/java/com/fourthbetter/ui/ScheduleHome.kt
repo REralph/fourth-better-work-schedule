@@ -2,8 +2,6 @@ package com.fourthbetter.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.snapping.SnapPosition
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -46,7 +45,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -71,13 +69,13 @@ import kotlin.coroutines.cancellation.CancellationException
  * Only scrolling the schedule moves the white light in the calendar (DayLight.kt) and the two neon bars
  * beside the schedule (DayBars.kt); when the light moves to a day the calendar isn't showing, the calendar
  * rolls to it. The calendar itself scrolls up and down as one continuous run of weeks, rolling smoothly from
- * one month into the next (2026-11-28); that never moves the light. Tapping a date scrolls the schedule to it.
+ * one month into the next (2026-11-28) and stopping wherever you leave it (2026-12-01); that never moves the light. Tapping a date scrolls the schedule to it.
  */
 @Composable
 fun ScheduleHome(d: AppData, backToToday: Int = 0) {
     // Whole months, from the earliest known day (history is never trimmed) to past the last known day.
     // Worked out only when the rota, settings or date change, so scrolling never redoes it.
-    val model = remember(d.shifts, d.covered, d.changes, d.settings, d.today) { HomeModel.of(d) }
+    val model = remember(d.shifts, d.covered, d.changes, d.settings, d.today, d.lateBeds) { HomeModel.of(d) }
 
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = model.indexOfDate[d.today] ?: 0)
     val scope = rememberCoroutineScope()
@@ -92,18 +90,24 @@ fun ScheduleHome(d: AppData, backToToday: Int = 0) {
     }
     // A tapped date the schedule couldn't bring to the top (near the end of the list) keeps the light until you scroll.
     var tapped by remember { mutableStateOf<LocalDate?>(null) }
+
+    // Held on today (2026-12-08): when the app opens, and when it comes back after being away (BackToToday.AWAY_MS), the page is
+    // put on today and KEPT there until you touch it, so the rota finishing loading (or a check changing it) a moment later can't
+    // leave it on an old date. Scrolling either half, tapping a date or the month arrows lets go.
+    var holdToday by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(backToToday) { if (backToToday != 0) holdToday = true }
     val shown = remember(flow) { derivedStateOf { tapped?.let { LightFlow(it) } ?: flow.value } }
 
-    // Free scrolling that settles with a day's box at the top, so the light rests on one day (DaySnap.kt).
-    val minFling = with(LocalDensity.current) { 400.dp.toPx() }
-    val snap = remember(listState, model) { DaySnapProvider(listState, model.dayBoxes.mapTo(HashSet()) { it.first }, minFling) }
-    LaunchedEffect(snap) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo }.collect { snap.note(it) }
-    }
-    val settleOnADay = rememberSnapFlingBehavior(snap)
+    // The schedule scrolls at your own pace and stops where you leave it (2026-12-01: the user didn't want it pulled back
+    // to a day's top or on to the next one any more, so the old settle-on-a-day snapping is gone).
     // Scrolling the schedule by hand gives the light back to the schedule.
     LaunchedEffect(listState) {
-        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) tapped = null }
+        listState.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) {
+                tapped = null
+                holdToday = false
+            }
+        }
     }
 
     // The calendar's own scroll, starting on this month.
@@ -124,9 +128,14 @@ fun ScheduleHome(d: AppData, backToToday: Int = 0) {
         }
     }
 
-    // Back from being away a while (MainActivity.AWAY_RESET_MS): straight back to today, no animation.
-    LaunchedEffect(backToToday) {
-        if (backToToday == 0) return@LaunchedEffect
+    LaunchedEffect(calState) {
+        calState.interactionSource.interactions.collect { if (it is DragInteraction.Start) holdToday = false }
+    }
+
+    // While held: today's box at the top of the schedule and this month in the calendar, straight there with no animation, again
+    // each time the rota (and so the list) changes. LocalDate.now(), so it's right just after midnight too.
+    LaunchedEffect(model, holdToday) {
+        if (!holdToday) return@LaunchedEffect
         val today = LocalDate.now()
         tapped = null
         model.indexOfDate[today]?.let { listState.scrollToItem(it) }
@@ -136,6 +145,7 @@ fun ScheduleHome(d: AppData, backToToday: Int = 0) {
     fun jumpTo(date: LocalDate) {
         val target = date.coerceIn(model.first, model.last)
         tapped = null
+        holdToday = false
         val index = model.indexOfDate[target] ?: return
         scope.launch {
             listState.animateScrollToItem(index) // the light sweeps along with this scroll
@@ -144,6 +154,7 @@ fun ScheduleHome(d: AppData, backToToday: Int = 0) {
     }
 
     fun showMonth(ym: YearMonth) {
+        holdToday = false
         scope.launch { calState.animateScrollToItem(model.weekOf(ym.atDay(1)).coerceIn(0, model.weekCount - 1)) }
     }
 
@@ -166,12 +177,12 @@ fun ScheduleHome(d: AppData, backToToday: Int = 0) {
             )
             HorizontalDivider(color = Palette.cardHi, thickness = 1.dp)
             Box(Modifier.weight(1f)) {
-                ScheduleList(d, model.items, listState, Modifier.fillMaxSize(), flingBehavior = settleOnADay)
+                ScheduleList(d, model.items, listState, Modifier.fillMaxSize())
                 // White neon bars down both edges, framing the day the light is on and flowing to the next (DayBars.kt).
                 // Drawn over the list but take no touches, so scrolling is unaffected.
                 Spacer(
                     Modifier.matchParentSize().graphicsLayer {}.drawBehind {
-                        drawDayBars(shown.value, model.dayBoxes, model.sections, listState.layoutInfo)
+                        drawDayBars(shown.value, model.dayBoxes, model.sections, listState.layoutInfo, d.today)
                     },
                 )
             }
@@ -184,8 +195,9 @@ private const val VISIBLE_WEEKS = 6
 
 /**
  * The calendar: the month header, the weekday names, and every week from the first known month to the last
- * as one list that scrolls up and down, settling with a whole week row at the top. The month in the middle
- * of it names the header and is shown at full strength; days of the months either side are dimmed.
+ * as one list that scrolls up and down at your own pace, stopping wherever you leave it (no settling on a row
+ * or a month, 2026-12-01). The month in the middle
+ * of it names the header; every month is equally bright (2026-12-26: the user didn't want the other months faded).
  */
 @Composable
 private fun ScrollingCalendar(
@@ -205,7 +217,6 @@ private fun ScrollingCalendar(
     val month by remember(model, state) { derivedStateOf { model.monthAt(state.layoutInfo) ?: YearMonth.from(today) } }
     val canGoBack = month > YearMonth.from(model.first)
     val canGoForward = month < YearMonth.from(model.last)
-    val rowByRow = rememberSnapFlingBehavior(state, SnapPosition.Start)
 
     Column(Modifier.devRef("CAL-001", Alignment.BottomEnd).fillMaxWidth().height(height).background(Palette.bg).padding(horizontal = 6.dp)) {
         Row(Modifier.fillMaxWidth().height(headerHeight), verticalAlignment = Alignment.CenterVertically) {
@@ -247,7 +258,7 @@ private fun ScrollingCalendar(
                 }
             },
         ) {
-            LazyColumn(state = state, flingBehavior = rowByRow, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
                 items(model.weekCount, key = { model.weekStart(it).toEpochDay() }) { w ->
                     val start = model.weekStart(w)
                     Row(Modifier.fillMaxWidth().height(rowHeight)) {
@@ -255,10 +266,10 @@ private fun ScrollingCalendar(
                             val date = start.plusDays(dow.toLong())
                             DayCell(
                                 date = date,
-                                inMonth = YearMonth.from(date) == month,
                                 isToday = date == today,
                                 day = model.dayByDate[date],
                                 changed = date in model.changedDates && !date.isBefore(today),
+                                earlier = date in model.earlierDates && !date.isBefore(today),
                                 onClick = { onPick(date) },
                                 modifier = Modifier.weight(1f),
                             )
@@ -273,14 +284,13 @@ private fun ScrollingCalendar(
 @Composable
 private fun DayCell(
     date: LocalDate,
-    inMonth: Boolean,
     isToday: Boolean,
     day: DayPlan?,
     changed: Boolean,
+    earlier: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
-    val alpha = if (inMonth) 1f else 0.35f
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier
@@ -300,25 +310,23 @@ private fun DayCell(
         ) {
             Text(
                 date.dayOfMonth.toString(),
-                color = (if (isToday) Palette.work else Palette.text).copy(alpha = alpha),
+                color = if (isToday) Palette.work else Palette.text,
                 fontSize = 13.sp, fontWeight = if (isToday) FontWeight.Black else FontWeight.SemiBold, lineHeight = 14.sp,
             )
             when {
                 day == null -> {}
                 day.shifts.isNotEmpty() -> {
                     val s = day.shifts.first().shift
-                    Text(fmtTime(s.start), color = Palette.work.copy(alpha = alpha), fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold)
-                    Text(fmtTime(s.end), color = Palette.dim.copy(alpha = alpha), fontSize = 10.sp, lineHeight = 10.sp)
+                    Text(fmtTime(s.start), color = Palette.work, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text(fmtTime(s.end), color = Palette.dim, fontSize = 10.sp, lineHeight = 10.sp)
                 }
-                day.isOff -> Text("OFF", color = Palette.off.copy(alpha = alpha * 0.8f), fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
+                day.isOff -> Text("OFF", color = Palette.off.copy(alpha = 0.8f), fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
-        if (changed) {
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp).clip(RoundedCornerShape(3.dp)).background(Palette.bad),
-                contentAlignment = Alignment.Center,
-            ) { Text("!", color = Color.White, fontSize = 9.sp, lineHeight = 9.sp, fontWeight = FontWeight.Black) }
-        }
+        // Upcoming days: the same red neon marks as the day's box in the schedule, with nothing behind them (2026-12-13): "!" in the
+        // top-LEFT corner, the side of the day before (it's about starting earlier than that day), "C" in the top-right.
+        NeonMarks(changed = false, earlier = earlier, size = 10.dp, modifier = Modifier.align(Alignment.TopStart).padding(top = 3.dp, start = 3.dp))
+        NeonMarks(changed = changed, earlier = false, size = 10.dp, modifier = Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 2.dp))
     }
 }
 
@@ -329,6 +337,8 @@ private class HomeModel(
     val items: List<TimelineItem>,
     val dayByDate: Map<LocalDate, DayPlan>,
     val changedDates: Set<LocalDate>,
+    /** Days whose shift starts earlier than the day before's (the "!"). */
+    val earlierDates: Set<LocalDate>,
     val indexOfDate: Map<LocalDate, Int>,
     val dayBoxes: List<Pair<Int, LocalDate>>,
     /** For each day box, the list items that make up that day: its box and, if it has one, its After Work. */
@@ -365,9 +375,10 @@ private class HomeModel(
                 items = items,
                 dayByDate = days.associateBy { it.date },
                 changedDates = d.changes.filter { it.oldStartUtc != null }.map { LocalDate.ofEpochDay(it.day) }.toSet(),
+                earlierDates = items.mapNotNull { (it as? TimelineItem.Day)?.takeIf { day -> day.earlierStart }?.day?.date }.toSet(),
                 indexOfDate = dayBoxes.associate { (i, date) -> date to i },
                 dayBoxes = dayBoxes,
-                sections = dayBoxes.map { (i, _) -> i..(if (items.getOrNull(i + 1) is TimelineItem.AfterWork) i + 1 else i) },
+                sections = dayBoxes.map { (i, _) -> i..(if (items.getOrNull(i + 1).let { it is TimelineItem.AfterWork || it is TimelineItem.BeforeWork }) i + 1 else i) },
                 gridStart = gridStart,
                 weekCount = ((gridEnd.toEpochDay() - gridStart.toEpochDay() + 1) / 7).toInt(),
             )

@@ -30,17 +30,20 @@ import androidx.compose.ui.draw.drawWithContent
  *
  * Scheme: PREFIX-NNN, numbered from 001 within each prefix.
  *   PAGE-001 main page · PAGE-002 Settings · PAGE-003 Schedule history · PAGE-004 Automatic check (hold ⟳) · PAGE-005 Connect work schedule (first start)
+ *   PAGE-006 Auto alarm (⏰)
  *   SRC-001  Settings → Work schedule (which work app, connection)
  *   HDR-001  main header (title, sync status, warning strip)
  *   CAL-001  calendar
  *   SCH-001  scrolling schedule (shift squares, After Work squares)
- *   BTN-001  ⟳ sync · BTN-002 history · BTN-003 settings · BTN-004 back
+ *   BTN-001  ⟳ sync · BTN-002 history · BTN-003 settings · BTN-004 back · BTN-005 (retired) · BTN-006 Check now · BTN-007 ⏰ auto alarm (tap = on/off, hold = PAGE-006)
  *   SET-001  Schedule settings · SET-002 Sleep settings · SET-003 calculation (developer tools)
- *   SYNC-001 automatic check settings · SYNC-002 sync status · SYNC-003 "Checking your schedule" cover
+ *   SYNC-001 automatic check settings · SYNC-002 sync status · SYNC-003 "Checking your schedule" cover (stars, step, spinner, time bar)
  *   FOURTH-001 "Fourth access is off" card · FOURTH-002 Fourth screen-reading status
- *   NOTIF-001 Fourth notification access · ALARM-001 Work alarm
+ *   NOTIF-001 Fourth notification access · ALARM-001 Work alarm · ALARM-002 ringing screen · ALARM-003 Settings → Work alarm
+ *   ALARM-004 auto alarm switch · ALARM-005 shift kinds (morning / midday / afternoon) · ALARM-006 the dial · ALARM-007 coming up
+ *   ALARM-008 alarm sound (alarm sounds / my music / play) · ALARM-009 check it works (fixes + test ring)
  *   MAN-001 manual shift · DIAG-001 diagnostics · DEV-001 Developer section · DEV-002 code legend
- *   NTF-001 shift-change notification · NTF-002 Work-alarm notification · NTF-003 refresh prompt
+ *   NTF-001 shift-change notification · NTF-002 Work-alarm notification · NTF-003 refresh prompt · NTF-004 no shift changes · NTF-005 alarm set
  *     (Android notifications can't carry an overlay, so NTF codes show as the notification's subtext)
  *
  * New screen or section: take the next PAGE-/section number and add `.devRef("CODE")` to its root.

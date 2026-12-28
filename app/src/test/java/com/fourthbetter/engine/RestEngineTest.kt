@@ -14,7 +14,8 @@ import java.time.ZoneId
 
 class RestEngineTest {
     private val london = ZoneId.of("Europe/London")
-    private val defaults = RoutineSettings()
+    /** A fixed 1h morning that never shrinks, so these tests are about the arithmetic; the 1h30 → 45m morning is in [LateNightTest]. */
+    private val defaults = RoutineSettings(gettingReady = Duration.ofHours(1), leastGettingReady = Duration.ofHours(1))
 
     private fun shift(date: String, start: String, end: String) =
         Shift.of(LocalDate.parse(date), LocalTime.parse(start), LocalTime.parse(end), london)
@@ -24,6 +25,8 @@ class RestEngineTest {
     private fun t(s: String) = LocalTime.parse(s)
 
     @Test fun defaults() {
+        assertEquals(mins(90), RoutineSettings().gettingReady)
+        assertEquals(mins(45), RoutineSettings().leastGettingReady)
         assertEquals(mins(35), defaults.travelToWork)
         assertEquals(hm(1), defaults.gettingReady)
         assertEquals(hm(8), defaults.targetSleep)

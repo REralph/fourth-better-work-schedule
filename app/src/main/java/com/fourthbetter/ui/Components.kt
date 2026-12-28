@@ -33,6 +33,8 @@ object Palette {
     val off = Color(0xFF90A4AE)
     val ok = Color(0xFF66BB6A)
     val warn = Color(0xFFFFB300)
+    /** Times moved because you stayed up past the planned bedtime. */
+    val late = Color(0xFFFF9800)
     val bad = Color(0xFFEF5350)
     val change = Color(0xFFBA68C8)
 }

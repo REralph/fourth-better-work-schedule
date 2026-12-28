@@ -2,6 +2,7 @@ package com.fourthbetter.engine
 
 import com.fourthbetter.model.RoutineSettings
 import com.fourthbetter.model.Shift
+import java.time.Instant
 import java.time.LocalDate
 
 data class ShiftPlan(
@@ -32,6 +33,8 @@ object Planner {
         allShifts: List<Shift>,
         coveredDays: Set<LocalDate>,
         settings: RoutineSettings,
+        /** Nights you stayed up past the plan ([LateNight]): start of the next shift → when you were last up (epoch ms). */
+        lateBeds: Map<Long, Long> = emptyMap(),
     ): List<DayPlan> {
         val sorted = allShifts.sortedBy { it.start.toInstant() }
         val datesWithShifts = sorted.map { it.date }.toSet()
@@ -42,7 +45,8 @@ object Planner {
             val gapKnown = prev != null && generateSequence(prev.date.plusDays(1)) { it.plusDays(1) }
                 .takeWhile { it < shift.date }
                 .all { isKnown(it) }
-            ShiftPlan(shift, RestEngine.plan(if (gapKnown) prev!!.end else null, shift.start, settings))
+            val stillUpAt = lateBeds[LateNight.key(shift)]?.let { Instant.ofEpochMilli(it).atZone(shift.start.zone) }
+            ShiftPlan(shift, RestEngine.plan(if (gapKnown) prev!!.end else null, shift.start, settings, stillUpAt))
         }.groupBy { it.shift.date }
 
         return (0 until count).map { i ->

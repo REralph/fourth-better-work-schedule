@@ -14,7 +14,7 @@ import java.time.ZoneId
 
 class TimelineBuilderTest {
     private val london = ZoneId.of("Europe/London")
-    private val settings = RoutineSettings()
+    private val settings = RoutineSettings(gettingReady = java.time.Duration.ofHours(1), leastGettingReady = java.time.Duration.ofHours(1))
     private fun d(s: String) = LocalDate.parse(s)
     private fun t(s: String) = LocalTime.parse(s)
     private fun shift(date: String, start: String, end: String) = Shift.of(d(date), t(start), t(end), london)
@@ -48,7 +48,7 @@ class TimelineBuilderTest {
         val a = shift("2026-11-02", "11:30", "20:00")
         val b = shift("2026-11-04", "08:00", "16:30")
         val items = build(listOf(a, b), days("2026-11-02", 3), "2026-11-02", 3, "2026-11-03")
-        assertEquals(listOf("day 2", "after 2", "day 3", "day 4", "after 4"), shape(items))
+        assertEquals(listOf("day 2", "after 2", "day 3", "before 4", "day 4", "after 4"), shape(items))
 
         val after = items[1] as TimelineItem.AfterWork
         assertEquals(1, after.daysOff)
@@ -56,6 +56,18 @@ class TimelineBuilderTest {
         assertEquals(d("2026-11-03"), bed.toLocalDate()) // the night before the shift, not the night after work
         assertEquals(t("22:25"), bed.toLocalTime())
     }
+
+    /** Three days off: only the last one says when to go to bed, from the same plan as the After Work box. Gone once that shift's day has passed. */
+    @Test fun lastDayOff_saysWhenToGoToBedForWork() {
+        val a = shift("2026-11-02", "11:30", "20:00")
+        val b = shift("2026-11-06", "08:00", "16:30")
+        val items = build(listOf(a, b), days("2026-11-02", 5), "2026-11-02", 5, "2026-11-03")
+        assertEquals(listOf("day 2", "after 2", "day 3", "day 4", "day 5", "before 6", "day 6", "after 6"), shape(items))
+        assertEquals((items[1] as TimelineItem.AfterWork).into, (items[5] as TimelineItem.BeforeWork).into)
+        assertTrue(build(listOf(a, b), days("2026-11-02", 5), "2026-11-02", 5, "2026-11-07").none { it is TimelineItem.BeforeWork })
+    }
+
+    @Test fun dayLabel_startsWithTheWeekday() = assertEquals("THU 24 DEC", d("2026-12-24").dayMonth())
 
     @Test fun overnightShift_finishesTheNextDayAndCountsNoDayOff() {
         val a = shift("2026-11-02", "22:00", "06:00")
@@ -133,5 +145,25 @@ class TimelineBuilderTest {
         )
         val items = build(shifts, days("2026-11-02", 6), "2026-11-02", 10, "2026-11-02")
         assertEquals(items.size, items.map { it.key }.toSet().size)
+    }
+
+    @Test fun earlierStart_onlyWhenGoingBackwardsFromTheDayBefore() {
+        val m = mapOf(
+            d("2026-12-01") to t("14:30"),
+            d("2026-12-02") to t("11:00"), // earlier than 14:30 -> "!"
+            d("2026-12-03") to t("11:00"), // same time -> nothing
+            d("2026-12-04") to t("14:00"), // later -> nothing
+            // 5th: day off
+            d("2026-12-06") to t("07:00"), // earlier than the 4th, but a day off between -> nothing
+            d("2026-12-07") to t("06:59"), // a minute earlier -> "!"
+        )
+        assertEquals(setOf(d("2026-12-02"), d("2026-12-07")), TimelineBuilder.earlierStarts(m))
+    }
+
+    @Test fun earlierStart_carriedOnTheDayBoxes() {
+        val shifts = listOf(shift("2026-11-02", "14:30", "23:00"), shift("2026-11-03", "07:00", "15:30"), shift("2026-11-04", "12:00", "20:00"))
+        val items = build(shifts, days("2026-11-02", 3), "2026-11-02", 3, "2026-11-01")
+        val marks = items.filterIsInstance<TimelineItem.Day>().associate { it.day.date.dayOfMonth to it.earlierStart }
+        assertEquals(mapOf(2 to false, 3 to true, 4 to false), marks)
     }
 }

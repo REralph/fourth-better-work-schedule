@@ -63,13 +63,13 @@ val WhiteCore = Color.White
 private const val WASH_ALPHA = 0.06f
 
 /**
- * Today's red neon is never covered by the white (2026-11-20): when the light is on today the red glows this much
- * brighter instead (+25%), fading back as the light moves on to another day, which gets the white again.
+ * Today is only ever red neon (2026-12-13, the user: "there's like a white glow near the red neon ... just have it a red neon"):
+ * while the light is on today no white is drawn near it at all — no white frame glowing round today's square (it used to be cut
+ * out of the square only, so its glow still showed all round it) and no white bars beside today's box in the schedule. The white
+ * fades in as the light moves on to another day. Today's red also no longer gets 25% brighter when the light is on it ("not too
+ * bright, but just enough"). Returns how strong the white is: 1 = full, 0 = none.
  */
-private const val TODAY_BOOST = 0.25f
-
-/** The extra red layer that makes today's neon [TODAY_BOOST] brighter, drawn over the square's own red neon. */
-private const val TODAY_BOOST_LAYER = NEON_BRIGHTNESS * TODAY_BOOST / (1f - NEON_BRIGHTNESS)
+fun LightFlow.whiteStrength(today: LocalDate): Float = 1f - weightOn(today)
 
 /** How the moving light's front runs ahead and its tail follows, from progress 0–1 (shared with the schedule's bars). */
 fun lightLead(p: Float) = FastOutSlowInEasing.transform((p / 0.7f).coerceIn(0f, 1f))
@@ -84,7 +84,7 @@ fun LightFlow.weightOn(day: LocalDate): Float {
 /**
  * Draws the light over the calendar's week rows: 7 columns × [weeks] rows of [rowHeight] px (default: the
  * DrawScope's height shared out), the first row starting on [gridStart]. Squares not in those rows are simply
- * not lit. [today]'s square never gets the white: its red neon brightens instead.
+ * not lit. [today]'s square never gets the white, nor any white glow round it ([whiteStrength]).
  */
 fun DrawScope.drawDayLight(flow: LightFlow, gridStart: LocalDate, weeks: Int, today: LocalDate, rowHeight: Float? = null) {
     val cellW = size.width / 7f
@@ -118,12 +118,14 @@ fun DrawScope.drawDayLight(flow: LightFlow, gridStart: LocalDate, weeks: Int, to
     // The neon frame. Seen as one long strip of days, it stretches from this square into the next (its front
     // runs ahead, its tail follows), so from Sunday it slides off the end of the row into Monday's. Today's
     // square is cut out of it, so the white never sits on the red.
+    val strength = flow.whiteStrength(today)
+    if (strength <= 0f) return
     val lead = lightLead(p)
     val tail = lightTail(p)
     val startCol = colOf(a) + tail
     val endCol = colOf(a) + 1f + lead
     fun drawWhite(frame: Rect, cutAtEdges: Boolean) {
-        val white = { drawNeonFrame(frame, corner, WhiteTube, WhiteCore, WHITE_NEON_BRIGHTNESS) }
+        val white = { drawNeonFrame(frame, corner, WhiteTube, WhiteCore, WHITE_NEON_BRIGHTNESS * strength) }
         val edged = {
             if (cutAtEdges) clipRect(left = 0f, top = -size.height, right = size.width, bottom = size.height * 2) { white() } else white()
         }
@@ -139,11 +141,5 @@ fun DrawScope.drawDayLight(flow: LightFlow, gridStart: LocalDate, weeks: Int, to
         val until = endCol - 7f * wrap
         if (row !in 0 until weeks || until <= 0f || from >= 7f) continue
         drawWhite(rect(row, from, until), cutAtEdges = from < 0f || until > 7f)
-    }
-
-    // Today's red, brighter by up to 25% while the light is on it.
-    val onToday = flow.weightOn(today)
-    if (todayShown && onToday > 0f) {
-        drawNeonFrame(rect(rowOf(t), colOf(t).toFloat(), colOf(t) + 1f), corner, NeonRed, NeonCore, TODAY_BOOST_LAYER * onToday)
     }
 }

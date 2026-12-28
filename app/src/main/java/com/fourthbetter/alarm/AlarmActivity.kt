@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fourthbetter.ui.Palette
 import com.fourthbetter.ui.devRef
@@ -39,8 +38,9 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * The ringing screen: opened by the alarm itself (it shows over the lock screen and turns the
- * screen on), and starts [AlarmService] for the sound. Snooze or Dismiss; nothing else.
+ * The ringing screen: opened by [AlarmService]'s full-screen notification while the alarm rings (it shows over the lock screen
+ * and turns the screen on). Snooze or Dismiss; nothing else. Closes itself when the ringing stops, and straight away if it is
+ * opened when nothing is ringing.
  */
 class AlarmActivity : ComponentActivity() {
 
@@ -54,7 +54,10 @@ class AlarmActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        startRinging(intent)
+        if (!AlarmService.ringing.value) {
+            finish()
+            return
+        }
 
         val zone = ZoneId.systemDefault()
         setContent {
@@ -70,7 +73,15 @@ class AlarmActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(fmtTime(ZonedDateTime.now(zone)), color = Palette.text, fontSize = 72.sp, fontWeight = FontWeight.Bold)
-                Text("Work alarm", color = Palette.dim, fontSize = 18.sp)
+                // "Morning alarm", "Midday alarm" or "Afternoon alarm", by when the shift starts.
+                Text(
+                    when {
+                        intent.getBooleanExtra(WorkAlarm.EXTRA_TEST, false) -> "Test alarm"
+                        shiftStart != null -> ShiftKind.of(Instant.ofEpochMilli(shiftStart).atZone(zone).toLocalTime()).alarmName
+                        else -> "Work alarm"
+                    },
+                    color = Palette.dim, fontSize = 18.sp,
+                )
                 if (shiftStart != null && shiftEnd != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -93,19 +104,8 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
-    private var startedRinging = false
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        startRinging(intent)
-    }
-
-    private fun startRinging(intent: Intent) {
-        if (AlarmService.ringing.value) { startedRinging = true; return }
-        val service = Intent(this, AlarmService::class.java)
-            .putExtra(WorkAlarm.EXTRA_SILENT_TEST, intent.getBooleanExtra(WorkAlarm.EXTRA_SILENT_TEST, false))
-        runCatching { ContextCompat.startForegroundService(this, service) }
-            .onSuccess { startedRinging = true }
     }
 }

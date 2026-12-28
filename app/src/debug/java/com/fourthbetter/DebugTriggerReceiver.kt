@@ -53,6 +53,10 @@ class DebugTriggerReceiver : BroadcastReceiver() {
             }
             // Rings the work alarm silently (vibration only, a few seconds) after --el delay ms.
             "com.fourthbetter.debug.TEST_ALARM" -> com.fourthbetter.alarm.WorkAlarm.scheduleSilentTest(context, intent.getLongExtra("delay", 30_000))
+            // Shows the scanning cover for ~12 s with made-up steps: opens nothing, reads nothing, lets touches through.
+            "com.fourthbetter.debug.SCAN_COVER" -> com.fourthbetter.source.FourthScreenReaderService.previewCover()
+            // Shows the "No shift changes" notification without checking anything.
+            "com.fourthbetter.debug.NO_CHANGES" -> com.fourthbetter.source.Notifier.checkResult(context, 0)
             "com.fourthbetter.debug.DEV_MODE" -> (context.applicationContext as FourthBetterApp).settings.setDevMode(intent.getBooleanExtra("on", false))
             "com.fourthbetter.debug.PURGE_CHANGES" -> {
                 val app = context.applicationContext as FourthBetterApp

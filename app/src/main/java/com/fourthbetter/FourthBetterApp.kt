@@ -3,6 +3,7 @@ package com.fourthbetter
 import android.app.Application
 import com.fourthbetter.alarm.WorkAlarm
 import com.fourthbetter.data.AppDatabase
+import com.fourthbetter.data.LateNightStore
 import com.fourthbetter.data.ScheduleRepository
 import com.fourthbetter.data.SettingsStore
 import com.fourthbetter.data.WorkSourceStore
@@ -16,7 +17,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.ZonedDateTime
 
 class FourthBetterApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -24,6 +27,13 @@ class FourthBetterApp : Application() {
     val repository by lazy { ScheduleRepository(database) }
     val settings by lazy { SettingsStore(this) }
     val workSource by lazy { WorkSourceStore(this) }
+    val lateNights by lazy { LateNightStore(this) }
+
+    /** The app has come on screen: past the planned bedtime, tonight's sleep is worked out again from now. */
+    fun noteOpened() {
+        val now = ZonedDateTime.now()
+        scope.launch { lateNights.appOpened(now, repository.shifts.first(), repository.coveredDays.first(), settings.settings.value) }
+    }
 
     /** Chooses the work app the rota is read from, and re-sets the work alarm (it only rings once one is chosen). False for an app that can't be read yet. */
     fun chooseWorkApp(app: WorkApp): Boolean {

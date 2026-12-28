@@ -82,12 +82,13 @@ data class AppData(
     val rawCaptures: List<RawCaptureEntity>,
     val settings: RoutineSettings,
     val sync: SyncCoordinator.State,
+    val lateBeds: Map<Long, Long> = emptyMap(),
 ) {
     val today: LocalDate get() = now.toLocalDate()
     val screenStatus get() = statuses.firstOrNull { it.source == Shift.SOURCE_FOURTH_SCREEN }
     val notifStatus get() = statuses.firstOrNull { it.source == ScheduleRepository.SOURCE_NOTIFICATIONS }
 
-    fun days(from: LocalDate, count: Int): List<DayPlan> = Planner.days(from, count, shifts, covered, settings)
+    fun days(from: LocalDate, count: Int): List<DayPlan> = Planner.days(from, count, shifts, covered, settings, lateBeds)
 }
 
 // ---------------------------------------------------------------- freshness
@@ -132,12 +133,13 @@ fun freshness(d: AppData, nightly: Pair<AutoSync.Result, Long>?): Freshness {
 }
 
 /**
- * The header: the title, then a small ⟳ — green when the schedule is up to date, orange when it needs
- * refreshing, spinning while a check runs. Tap = check now; hold = the Automatic check page.
+ * The header: the title, the ⏰ auto alarm (tap = alarm on / off, a soft green glow when on and red when off; hold = its page,
+ * PAGE-006), then a small ⟳ — green when the schedule is up to date, orange when it needs refreshing, spinning while a check
+ * runs. Tap = check now; hold = the Automatic check page.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TopBar(d: AppData, onHistory: () -> Unit, onSettings: () -> Unit, onAutoCheck: () -> Unit) {
+fun TopBar(d: AppData, onHistory: () -> Unit, onSettings: () -> Unit, onAutoCheck: () -> Unit, onAutoAlarm: () -> Unit) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val f = freshness(d, remember(d.now, d.screenStatus) { AutoSync.lastNightlyResult(context) })
@@ -148,6 +150,7 @@ fun TopBar(d: AppData, onHistory: () -> Unit, onSettings: () -> Unit, onAutoChec
     Column(Modifier.devRef("HDR-001", Alignment.BottomEnd).fillMaxWidth().background(Palette.bg)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Fourth Better", color = Palette.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            AlarmToggle(d, onOpenPage = onAutoAlarm)
             Box(
                 Modifier.devRef("BTN-001").size(48.dp).clip(CircleShape)
                     .combinedClickable(

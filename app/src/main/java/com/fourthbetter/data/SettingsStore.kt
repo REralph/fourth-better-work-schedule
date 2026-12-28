@@ -21,7 +21,9 @@ class SettingsStore(context: Context) {
         val d = RoutineSettings()
         return RoutineSettings(
             targetSleep = m("v2.targetSleep", d.targetSleep),
-            gettingReady = m("v3.gettingReady", d.gettingReady),
+            // "v4." (2026-12-26): the normal morning is now 1h 30m, with a least one for short nights.
+            gettingReady = m("v4.gettingReady", d.gettingReady),
+            leastGettingReady = m("v4.leastGettingReady", d.leastGettingReady),
             travelToWork = m("v3.travelToWork", d.travelToWork),
             travelHome = m("v2.travelHome", d.travelHome),
             latestBedtime = LocalTime.ofSecondOfDay(prefs.getLong("v3.latestBedtime", d.latestBedtime.toSecondOfDay() / 60L) * 60),
@@ -43,7 +45,8 @@ class SettingsStore(context: Context) {
         val s = transform(_settings.value)
         prefs.edit()
             .putLong("v2.targetSleep", s.targetSleep.toMinutes())
-            .putLong("v3.gettingReady", s.gettingReady.toMinutes())
+            .putLong("v4.gettingReady", s.gettingReady.toMinutes())
+            .putLong("v4.leastGettingReady", s.leastGettingReady.toMinutes())
             .putLong("v3.travelToWork", s.travelToWork.toMinutes())
             .putLong("v2.travelHome", s.travelHome.toMinutes())
             .putLong("v3.latestBedtime", s.latestBedtime.toSecondOfDay() / 60L)
