@@ -17,7 +17,23 @@ It fetches the schedule from the Fourth app by itself (Fourth has no calendar fe
 staff), then adds what the official app doesn't: how much sleep and free time I get between shifts, its
 own work alarm, and an alert when the rota changes.
 
-This is the **Android** app. An iPhone version, which reads the schedule from a screenshot, is on its way.
+This is the **Android** app. There is also an [iPhone version](https://github.com/REralph/fourth-better-work-schedule-ios),
+which reads the schedule from a screenshot.
+
+<table>
+  <tr>
+    <th width="33%">The schedule</th>
+    <th width="33%">Its own work alarm</th>
+    <th width="33%">Change history</th>
+  </tr>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/schedule.png" width="230" alt="A month of shifts, and today's plan: when to finish, relax, sleep and leave"></td>
+    <td width="33%"><img src="docs/screenshots/alarms.png" width="230" alt="A morning alarm set two hours before the shift, with other times for midday and afternoon shifts"></td>
+    <td width="33%"><img src="docs/screenshots/history.png" width="230" alt="A shift that moved and one that was removed, with the old and new times"></td>
+  </tr>
+</table>
+
+*Pictures from an emulator, with a made-up rota.*
 
 ## Highlights
 
